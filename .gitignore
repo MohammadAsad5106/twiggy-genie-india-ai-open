@@ -1,0 +1,7 @@
+package/
+npm.tgz
+node_modules/
+dist/
+.local*/
+.env
+data/
