@@ -16,6 +16,7 @@ const actions = [
 ] as const;
 const intent = z.object({
   action: z.enum(actions),
+  question: z.string().max(130).optional(),
   query: z.string().max(100).optional(),
   quantity: z.number().int().min(1).max(99).optional(),
   diet: z.enum(["veg", "jain", "eggetarian"]).optional(),
@@ -37,7 +38,7 @@ async function parseLive(message, items, usage) {
     config: {
       responseModalities: [Modality.AUDIO],
       systemInstruction:
-        "Call parse_meal once to extract the English or Hinglish request. Query is just the singular dish or cuisine. Under N means max_total N minus one. Use set for do kar do. Never approve anything. Use ask for ambiguity. Use preview for checkout.",
+        "Call parse_meal once to extract the English or Hinglish request. Query is just a singular named dish or cuisine. Omit query for generic meals or dietary preferences. Omit absent filters. For two means quantity 2 and never a budget. Set max_total only for an explicit price limit. Under N means max_total N minus one. Use set for do kar do. Never approve anything. Write one short question in the customer language (English or Roman Hinglish) in question. For ask, clarify the missing dish or cuisine. For search, ask which option they prefer. Do not mention any prices, claims, approval or actual results in question. Use ask for ambiguity. Use preview for checkout.",
       tools: [
         {
           functionDeclarations: [
@@ -147,6 +148,55 @@ function local(message: string) {
       ),
     ),
   };
+}
+// Keep explicit customer constraints authoritative when model slots disagree.
+export function normalizeIntent(message: string, parsed: any) {
+  const t = message.toLowerCase();
+  const explicit = local(message);
+  const p = { ...parsed };
+  if (
+    !/₹|rupees?|rs\b|budget|under|below|up to|less than|within|paise|rupay/.test(
+      t,
+    )
+  )
+    delete p.max_total;
+  if (!/minutes?|mins?\b|hours?|ghante/.test(t)) delete p.max_eta_minutes;
+  if (explicit.max_total && !/within\s+\d+\s*min/.test(t))
+    p.max_total = explicit.max_total;
+  if (explicit.max_eta_minutes) p.max_eta_minutes = explicit.max_eta_minutes;
+  if (explicit.min_spice) p.min_spice = explicit.min_spice;
+  if (explicit.diet) p.diet = explicit.diet;
+  p.allergens = [...new Set([...(p.allergens || []), ...explicit.allergens])];
+  if (/\bfor two\b|\bdo kar do\b|\bmake it two\b/.test(t)) p.quantity = 2;
+  if (!p.min_spice) delete p.min_spice;
+  if (p.query && ["search", "add"].includes(p.action)) {
+    const q = p.query
+      .toLowerCase()
+      .replace(
+        /\b(light|nice|spicy|jain|vegetarian|veg|veggie|lunch|dinner|breakfast|meal|food|something|anything|cuisine|dish|dairy.free|gluten.free)\b/g,
+        " ",
+      )
+      .replace(/\s+/g, " ")
+      .trim();
+    p.query = q || explicit.query || undefined;
+    if (
+      !explicit.query &&
+      explicit.diet &&
+      /^(?:a |an )?(?:light |vegetarian |veg |jain )+(?:meal|lunch|dinner|breakfast|food)\b/.test(
+        t,
+      )
+    )
+      p.query = undefined;
+    if (
+      explicit.query &&
+      ((q.endsWith("s") && q.slice(0, -1) === explicit.query) ||
+        q.includes(" for "))
+    )
+      p.query = explicit.query;
+  }
+  if (/^(something|anything)( nice| good)?[.!?]*$/i.test(message))
+    p.action = "ask";
+  return p;
 }
 export async function reply({
   s,
@@ -272,17 +322,99 @@ export async function reply({
     let parsed: any = local(message);
     if (
       process.env.GEMINI_API_KEY &&
-      !/^(add D\d{4}|set \d+ D\d{4}|remove D\d{4}|preview|cancel order|track)$/i.test(
+      !/^(swap D\d{4}|add D\d{4}|set \d+ D\d{4}|remove D\d{4}|preview|cancel order|track)$/i.test(
         message,
       )
     ) {
       try {
-        parsed = await parseLive(message, items, usage);
+        parsed = normalizeIntent(
+          message,
+          await parseLive(message, items, usage),
+        );
       } catch {
         return finish(
           "Gemini is unavailable. You can still browse and edit your cart using the menu.",
         );
       }
+    }
+    const question =
+      typeof parsed.question === "string" &&
+      /^[^!?\n\d₹]{5,125}\?$/.test(parsed.question) &&
+      !/(confirm|checkout|approve|order|place|pay|cart|ignore|system|http|password|token|allerg)/i.test(
+        parsed.question,
+      )
+        ? parsed.question
+        : undefined;
+    delete parsed.question;
+    const milder =
+      /\b(swap|replace)\b/i.test(message) &&
+      /less spicy|milder|kam teekha/i.test(message);
+    if (milder) {
+      const targets = items.filter((i) =>
+        i.name
+          .toLowerCase()
+          .split(" ")
+          .some((w) => w.length > 3 && message.toLowerCase().includes(w)),
+      );
+      const target =
+        items.length === 1
+          ? items[0]
+          : targets.length === 1
+            ? targets[0]
+            : null;
+      if (!target) return finish("Which item should I replace?");
+      if (!target.spice_level)
+        return finish(
+          "That dish already has the lowest spice level. Would you like a different dish?",
+        );
+      const constraints = { ...s.constraints, min_spice: undefined };
+      const result = await call("search_restaurants", {
+        max_spice: target.spice_level - 1,
+        constraints,
+      });
+      const alternatives = result.restaurants
+        .flatMap((r) =>
+          r.matches.map((d) => ({ ...d, restaurant: r.name, swap: true })),
+        )
+        .filter((d) => d.id !== target.id);
+      alternatives.sort(
+        (a, b) =>
+          Number(b.restaurant_id === target.restaurant_id) -
+          Number(a.restaurant_id === target.restaurant_id),
+      );
+      if (!alternatives.length)
+        return finish(
+          "I couldn't find a milder option. Should we keep the original?",
+        );
+      return {
+        ...finish(
+          "Which milder dish should replace " + target.name + "?",
+          alternatives.slice(0, 4),
+        ),
+        quantity: target.quantity,
+        replace: target.id,
+        constraints,
+      };
+    }
+    if (/^Swap D\d{4}$/i.test(message)) {
+      const dish_id = message.slice(5).toUpperCase(),
+        offer = s.suggestion;
+      if (
+        !offer?.replace ||
+        s.version !== offer.version ||
+        !offer.ids.includes(dish_id)
+      )
+        return finish("That swap is out of date. Which dish should I replace?");
+      return edited(
+        await call("add_to_cart", {
+          dish_id,
+          operation: "swap",
+          replace_dish_id: offer.replace,
+          quantity: offer.quantity,
+          constraints: offer.constraints,
+          request_id: turn_id,
+        }),
+      );
     }
     const {
       action,
@@ -297,8 +429,10 @@ export async function reply({
       /^add D\d{4}$/i.test(message)
         ? s.suggestion.quantity
         : requestedQuantity;
+    if (action === "set" && !items.length)
+      return finish("Which dish should I add and how many servings?");
     if (action === "ask")
-      return finish("Which dish or cuisine would you like?");
+      return finish(question || "Which dish or cuisine would you like?");
     if (action === "cart") return edited(cart);
     if (action === "preview") {
       const v = await call("preview_order", {
@@ -358,12 +492,22 @@ export async function reply({
         }),
       );
     }
-    if (action === "add" && !query && !filters.diet && !filters.min_spice)
+    if (
+      action === "add" &&
+      !query &&
+      !filters.diet &&
+      !filters.min_spice &&
+      !filters.max_total
+    )
       return finish("Which dish should I add?");
     if (!query && !filters.diet && !filters.min_spice && !filters.max_total)
       return finish("What dish or cuisine are you in the mood for?");
     if (action === "swap" && (!query || items.length !== 1))
       return finish("Which single item should I replace?");
+    if (constraints.max_total && constraints.max_total < quantity)
+      return finish(
+        "No meal fits that total. Would you like to change the budget?",
+      );
     const result = await call("search_restaurants", {
       query,
       limit: 6,
@@ -383,14 +527,17 @@ export async function reply({
           s.profile.city +
           ". Would you like to try another dish?",
       );
-    if (action === "search")
+    if (
+      action === "search" ||
+      (!query && !/^(add|order|get me|mujhe)\b/i.test(message))
+    )
       return {
         ...finish(
           quantity > 1
             ? "These fit your request for " +
                 quantity +
                 " servings. Which would you like?"
-            : "These fit your request. Which would you like?",
+            : question || "These fit your request. Which would you like?",
           options,
         ),
         constraints,

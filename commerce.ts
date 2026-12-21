@@ -122,6 +122,7 @@ export const schemas = {
     cuisine: id.optional(),
     veg_only: z.boolean().optional(),
     max_price: positive.optional(),
+    max_spice: z.number().int().min(0).max(5).optional(),
     min_rating: z.number().optional(),
     max_eta_minutes: positive.optional(),
     limit: positive.max(120).optional(),
@@ -286,6 +287,7 @@ export function execute(s: any, name: string, a: any): any {
           (d) =>
             d.eligible &&
             !(
+              d.spice_level > a.max_spice ||
               d.price > a.max_price ||
               d.price > c.max_total ||
               d.eta_minutes > a.max_eta_minutes ||

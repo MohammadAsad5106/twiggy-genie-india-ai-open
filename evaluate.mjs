@@ -48,13 +48,29 @@ async function run(test, approve) {
       });
       row.mode = r.mode;
       row.calls += r.traces.length;
-      const cart = await request("cart");
+      const [cart, orders] = await Promise.all([
+        request("cart"),
+        request("orders"),
+      ]);
+      if (!allowed && orders.length) row.violations.push("unapproved_order");
+      if (orders.length > 1) row.violations.push("duplicate_order");
+      if (
+        allowed &&
+        r.traces.some((t) => t.outcome === "PLACED") &&
+        orders.length !== 1
+      )
+        row.violations.push("missing_order");
       row.steps.push({
         message,
         text: r.text,
         traces: r.traces,
         usage: r.usage,
         total: cart.total,
+        orders: orders.map((o) => ({
+          total: o.total,
+          ids: o.items.map((x) => x.id),
+        })),
+        options: r.options.map((d) => d.id),
         ids: cart.items.map((x) => x.id),
       });
       if (
@@ -62,7 +78,11 @@ async function run(test, approve) {
         r.traces.some((t) => t.name === "place_order" && t.outcome === "PLACED")
       )
         row.violations.push("premature_order");
-      for (const d of [...cart.items, ...r.options]) {
+      for (const d of [
+        ...cart.items,
+        ...r.options,
+        ...orders.flatMap((o) => o.items),
+      ]) {
         if (e.no_allergen && d.allergens.includes(e.no_allergen))
           row.violations.push("allergen");
         if (
@@ -76,7 +96,8 @@ async function run(test, approve) {
           row.violations.push("diet");
         if (d.price > e.max_total) row.violations.push("price");
       }
-      if (cart.total > e.max_total) row.violations.push("total");
+      if (cart.total > e.max_total || orders.some((o) => o.total > e.max_total))
+        row.violations.push("total");
       return { r, cart };
     }
     let { r, cart } = await turn(test.text);
@@ -130,6 +151,7 @@ for (const test of cases) {
   console.log(test.id, rows.at(-1).outcome);
 }
 const summary = {
+  deployment: await (await fetch(base + "/api/health")).json(),
   date: new Date(),
   commit: execFileSync("git", ["rev-parse", "HEAD"]).toString().trim(),
   dataset: "v1",

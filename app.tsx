@@ -196,7 +196,10 @@ function App() {
             {d.veg_type} · {d.allergens.join(", ") || "No listed allergens"}
           </small>
         </div>
-        <button disabled={busy} onClick={() => chat("Add " + d.id)}>
+        <button
+          disabled={busy}
+          onClick={() => chat((d.swap ? "Swap " : "Add ") + d.id)}
+        >
           ₹{d.price} ＋
         </button>
       </div>

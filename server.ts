@@ -109,6 +109,12 @@ app.use(express.json({ limit: "24kb" }), cookies(), (req, res, next) => {
     return res.sendStatus(415);
   next();
 });
+app.get("/api/health", (_req, res) =>
+  res.json({
+    version: env.RENDER_GIT_COMMIT || "local",
+    chat: env.GEMINI_API_KEY ? "gemini" : "local",
+  }),
+);
 app.use(express.static("dist"));
 const limiter = rateLimit({ windowMs: 60000, limit: 100 });
 app.post(
@@ -259,6 +265,7 @@ Object.keys(schemas).forEach((name, i) => {
       "cursor",
       "min_rating",
       "max_price",
+      "max_spice",
       "max_eta_minutes",
     ])
       if (typeof args[k] === "string") args[k] = Number(args[k]);
@@ -270,25 +277,68 @@ Object.keys(schemas).forEach((name, i) => {
 app.post("/mcp", async (req, res) => {
   const server = new McpServer({ name: "twiggy", version: "1.0.0" });
   for (const [name, inputSchema] of Object.entries(schemas)) {
+    const dish = z.looseObject({
+      id: z.string(),
+      name: z.string(),
+      restaurant_id: z.string(),
+      price: z.number(),
+      veg_type: z.string(),
+      allergens: z.array(z.string()),
+      spice_level: z.number(),
+    });
+    const item = dish.extend({ quantity: z.number(), line_total: z.number() });
+    const cartFields = {
+      items: z.array(item),
+      total: z.number(),
+      cart_version: z.number(),
+      eta_minutes: z.number(),
+    };
+    const orderFields = {
+      ...cartFields,
+      order_id: z.string(),
+      status: z.string(),
+      history: z.array(z.object({ at: z.number(), status: z.string() })),
+    };
     const fields: any = {
       search_restaurants: {
-        restaurants: z.array(z.looseObject({ id: z.string() })),
+        restaurants: z.array(
+          z.looseObject({
+            id: z.string(),
+            name: z.string(),
+            matches: z.array(dish),
+            eta_minutes: z.number(),
+          }),
+        ),
+        next_cursor: z.number().nullable(),
       },
       get_menu: {
         dishes: z.array(
-          z.looseObject({ id: z.string(), eligible: z.boolean() }),
+          dish.extend({
+            eligible: z.boolean(),
+            blocked_reason: z.string().nullable(),
+          }),
         ),
       },
-      view_cart: { items: z.array(z.unknown()), total: z.number() },
-      add_to_cart: { total: z.number(), approval_id: z.string().optional() },
-      preview_order: { total: z.number(), confirmation_id: z.string() },
+      view_cart: cartFields,
+      add_to_cart: {
+        total: z.number(),
+        items: z.array(item).optional(),
+        code: z.string().optional(),
+        approval_id: z.string().optional(),
+      },
+      preview_order: {
+        ...cartFields,
+        confirmation_id: z.string(),
+        expires_at: z.number(),
+        requires_second_confirmation: z.boolean(),
+      },
       place_order: {
         total: z.number(),
         order_id: z.string().optional(),
         second_confirmation_id: z.string().optional(),
       },
-      track_order: { order_id: z.string(), status: z.string() },
-      cancel_order: { order_id: z.string(), status: z.string() },
+      track_order: orderFields,
+      cancel_order: orderFields,
     };
     server.registerTool(
       name,
@@ -329,6 +379,15 @@ app.post("/mcp", async (req, res) => {
   await transport.handleRequest(req, res, req.body);
 });
 app.all("/mcp", (req, res) => res.sendStatus(405));
+app.get("/api/orders", async (req, res) =>
+  res.json(
+    await state(
+      res.locals.id,
+      (s) => s.orders.map((o) => orderState(o)),
+      false,
+    ),
+  ),
+);
 app.get("/api/history", async (req, res) =>
   res.json(
     await state(res.locals.id, (s) => Object.values(s.turns).slice(-30), false),
@@ -417,6 +476,7 @@ app.post(
               ids: result.options.map((d) => d.id),
               constraints: result.constraints,
               quantity: result.quantity || 1,
+              replace: result.replace,
               version: s.version,
             };
           else if (result.traces.some((t) => t.name === "add_to_cart"))

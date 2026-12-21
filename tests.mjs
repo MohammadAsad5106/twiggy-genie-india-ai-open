@@ -260,3 +260,54 @@ test("catalog reseed, allergen and R007 injection", async () => {
     await db.close();
   }
 });
+test("serving counts do not become budgets and generic meals retain dietary filters", async () => {
+  const { normalizeIntent } = await import("./chat.ts");
+  const request = normalizeIntent("chicken biryani for two", {
+    action: "search",
+    quantity: 1,
+    max_total: 1,
+    query: "chicken biryani",
+  });
+  assert.equal(request.max_total, undefined);
+  assert.equal(request.quantity, 2);
+  const meal = normalizeIntent("a vegetarian dinner without dairy under 350", {
+    action: "search",
+    query: "vegetarian dinner",
+  });
+  assert.equal(meal.query, undefined);
+  assert.equal(meal.max_total, 349);
+  assert.deepEqual(meal.allergens, ["dairy"]);
+  assert.equal(meal.diet, "veg");
+});
+test("milder substitution requires selection and replaces the original line", async () => {
+  const token = await mint({ city: "Pune", diet: "veg", allergens: [] });
+  const send = async (message) =>
+    JSON.parse(
+      (
+        await (
+          await post(
+            "/api/chat",
+            { message, conversation_id: "swap", turn_id: crypto.randomUUID() },
+            token,
+          )
+        ).text()
+      ).split("event: done\ndata: ")[1],
+    );
+  await send("Add D0407");
+  const offer = await send("swap the paneer for something less spicy");
+  assert.ok(offer.options.length);
+  assert.ok(offer.options.every((d) => d.spice_level < 3));
+  assert.ok(!offer.traces.some((t) => t.name === "add_to_cart"));
+  const choice = offer.options[0];
+  const changed = await send("Swap " + choice.id);
+  assert.equal(changed.traces.at(-1).operation, "swap");
+  const cart = await (
+    await fetch(url + "/api/cart", {
+      headers: { Authorization: "Bearer " + token },
+    })
+  ).json();
+  assert.deepEqual(
+    cart.items.map((d) => d.id),
+    [choice.id],
+  );
+});
