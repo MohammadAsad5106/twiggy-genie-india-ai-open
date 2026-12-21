@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto'
 const read=(file:string)=>JSON.parse(readFileSync((process.env.DATASET_DIR||'data/twiggy_genie_v1')+'/'+file+'.json','utf8'))
 const positive=z.number().int().positive()
 const diet=z.enum(['veg','jain','eggetarian','nonveg'])
-const names=z.array(z.string().trim().toLowerCase().min(1)).max(30)
+const names=z.array(z.string().trim().toLowerCase().min(1).transform(a=>({'peanuts':'peanut','tree nuts':'tree_nut','tree nut':'tree_nut','milk':'dairy','eggs':'egg','soya':'soy'}[a]||a))).max(30)
 const restaurants=z.array(z.object({id:z.string().regex(/^R\d{3}$/),name:z.string(),city:z.string(),cuisine:z.string(),lat:z.number(),lng:z.number(),rating:z.number(),is_open:z.boolean(),open_hours:z.string()})).length(120).parse(read('restaurants'))
 const dishes=z.array(z.object({id:z.string().regex(/^D\d{4}$/),restaurant_id:z.string(),name:z.string(),price:positive,rating:z.number(),prep_minutes:positive,spice_level:z.number().int().min(0).max(5),veg_type:z.enum(['veg','egg','nonveg']),jain_friendly:z.boolean(),allergens:names})).length(3000).parse(read('dishes'))
 const R=Object.fromEntries(restaurants.map(r=>[r.id,r])), D=Object.fromEntries(dishes.map(d=>[d.id,d]))
@@ -55,6 +55,11 @@ export function orderState(o,now=Date.now()){
 export function invalidate(s){s.version++;delete s.preview;delete s.pending}
 export function execute(s:any,name:string,a:any):any{
  const p=s.profile,c={...s.constraints,...a.constraints}
+ if(a.constraints){
+ c.allergens=[...new Set([...(s.constraints.allergens||[]),...(a.constraints.allergens||[])])]
+ const rank=['nonveg','eggetarian','veg','jain']
+ if(rank.indexOf(s.constraints.diet)>rank.indexOf(c.diet))c.diet=s.constraints.diet
+ }
  const key=a.request_id&&name+':'+a.request_id
  if(key&&s.receipts[key]){
  const old=s.receipts[key]
@@ -104,10 +109,10 @@ export function execute(s:any,name:string,a:any):any{
  }
  if(op!=='remove')lines[d]=(op==='set'?0:lines[d]||0)+q
  if(lines[d]>99)fail('INVALID_QUANTITY')
- const {total}=cart(lines,true)
+ const {total}=cart(lines,op!=='remove')
  const proposal=JSON.stringify([lines,c,total,op,d,old,q])
- if(total>(s.ceiling??p.budget??Infinity)){
- if(!approval_id){
+ if(op!=='remove'&&total>(s.ceiling??p.budget??Infinity)){
+ if(!approval_id){delete s.preview;
  s.pending={proposal,id:randomUUID(),expires:Date.now()+300000,args:a}
  return done({code:'BUDGET_APPROVAL_REQUIRED',approval_id:s.pending.id,total,edit:a,expires_at:s.pending.expires})
  }

@@ -102,6 +102,7 @@ app.post('/mcp',async(req,res)=>{
  await server.connect(transport);await transport.handleRequest(req,res,req.body)
 })
 app.all('/mcp',(req,res)=>res.sendStatus(405))
+app.get('/api/history',async(req,res)=>res.json(await state(res.locals.id,s=>Object.values(s.turns).slice(-30),false)))
 app.get('/api/events',async(req,res)=>{
  res.set({'Content-Type':'text/event-stream','X-Accel-Buffering':'no'})
  let closed=false
@@ -125,7 +126,11 @@ app.post('/api/chat',limiter,async(req,res)=>{
  if(!result){
  const clear=()=>state(id,s=>{delete s.preview;delete s.pending})
  result=await reply({s,message,token,port,turn_id,clear})
- await state(id,s=>{s.turns[key]=result})
+ result.message=message
+ await state(id,s=>{s.turns[key]=result
+ if(result.options.length)s.suggestion={ids:result.options.map(d=>d.id),constraints:result.constraints,version:s.version}
+ else if(result.traces.some(t=>t.name==='add_to_cart'))delete s.suggestion
+ })
  }
  res.set({'Content-Type':'text/event-stream','X-Accel-Buffering':'no'})
  const send=(event,data)=>res.write('event: '+event+'\ndata: '+JSON.stringify(data)+'\n\n')

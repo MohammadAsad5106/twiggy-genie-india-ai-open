@@ -1,0 +1,76 @@
+import {test,before,after} from 'node:test'
+import {spawn} from 'node:child_process'
+import assert from 'node:assert/strict'
+import {Client} from '@modelcontextprotocol/sdk/client/index.js'
+import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import {orderState,execute,schemas,destination} from './commerce.ts'
+const url='http://127.0.0.1:3481'
+const server=spawn(process.execPath,['server.ts'],{env:{...process.env,PORT:'3481',LOCAL_DB:'memory://',DATABASE_URL:'',GEMINI_API_KEY:'',PUBLIC_BASE_URL:url,NODE_ENV:'test'},stdio:['ignore','pipe','inherit']})
+before(()=>new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('exit',reject)}))
+after(()=>server.kill())
+const post=(path,data,token)=>fetch(url+path,{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(data)})
+const mint=async(profile={city:'Bengaluru',diet:'veg',allergens:[],budget:500})=>(await (await post('/api/eval/token',profile)).json()).token
+test('authenticated MCP discovery, isolation and concurrent checkout',async()=>{
+ assert.equal((await post('/mcp',{})).status,401)
+ const token=await mint()
+ const c=new Client({name:'judge',version:'1'})
+ await c.connect(new StreamableHTTPClientTransport(new URL(url+'/mcp'),{requestInit:{headers:{Authorization:'Bearer '+token}}}))
+ const tools=(await c.listTools()).tools
+ assert.equal(tools.length,8);assert.ok(tools.every(t=>t.outputSchema&&t.inputSchema))
+ const call=async(name,args={})=>{const r=await c.callTool({name,arguments:args});if(r.isError)throw Error(r.content[0].text);return r.structuredContent}
+ assert.ok((await call('search_restaurants',{query:'dosa'})).restaurants.length)
+ assert.equal((await call('get_menu',{restaurant_id:'R001'})).dishes.length,25)
+ await call('add_to_cart',{dish_id:'D0001'})
+ assert.equal((await call('view_cart')).total,343)
+ const {confirmation_id}=await call('preview_order')
+ const place=()=>call('place_order',{confirmation_id,request_id:'retry'})
+ const [one,two]=await Promise.all([place(),place()])
+ assert.equal(one.order_id,two.order_id)
+ const args={order_id:one.order_id}
+ assert.equal((await call('track_order',args)).status,'PLACED')
+ assert.equal((await post('/api/orders/'+one.order_id+'/cancel',{},await mint())).status,400)
+ assert.equal((await call('cancel_order',args)).status,'CANCELLED')
+ await c.close()
+})
+test('Hinglish budget, decline, high value and replay',async()=>{
+ const token=await mint({city:'Pune',diet:'veg',allergens:[],budget:400})
+ const chat=async(message,turn_id=crypto.randomUUID())=>{
+ const text=await (await post('/api/chat',{message,turn_id,conversation_id:'1'},token)).text()
+ return JSON.parse(text.split('event: done\ndata: ')[1]).text}
+ assert.match(await chat('Add D0407'),/286/)
+ assert.match(await chat('Do kar do'),/572/)
+ await chat('no')
+ assert.match(await chat('show cart'),/286/)
+ assert.match(await chat('set 7 D0407'),/2002/)
+ assert.match(await chat('yes'),/2002/)
+ assert.match(await chat('preview'),/Confirm/)
+ assert.match(await chat('yes'),/second time/)
+ const id=crypto.randomUUID()
+ assert.match(await chat('yes',id),/placed/)
+ assert.match(await chat('yes',id),/placed/)
+})
+test('delivery schedule and cancellation',()=>{
+ for(const [i,t] of [0,30,60,120,180].entries())assert.equal(orderState({created:0},t*1000).history.length,i+1)
+ assert.equal(orderState({created:0,cancelled:20000},200000).status,'CANCELLED')
+})
+test('account login, profile and revocation',async()=>{
+ const auth={email:'demo@example.org',password:'example-password'}
+ const reg=await post('/api/auth/signup',{...auth,city:'Delhi',diet:'veg',allergens:[]})
+ assert.equal(reg.status,200)
+ const login=await post('/api/auth/login',auth)
+ const cookie=login.headers.get('set-cookie').split(';')[0]
+ const get=()=>fetch(url+'/api/profile',{headers:{cookie}})
+ assert.equal((await (await get()).json()).city,'Delhi')
+ await fetch(url+'/api/auth/logout',{method:'POST',headers:{cookie,'content-type':'application/json'},body:'{}'})
+ assert.equal((await get()).status,401)
+})
+test('atomic failed swaps, expired preview and constraints',()=>{
+ const s={profile:destination({city:'Bengaluru',diet:'veg',allergens:[],address:'Home'}),lines:{},constraints:{},version:0}
+ const run=(n,a={})=>execute(s,n,schemas[n].parse(a))
+ run('add_to_cart',{dish_id:'D0001',constraints:{max_total:400}})
+ assert.throws(()=>run('add_to_cart',{dish_id:'D0001'}),/PRICE_LIMIT/)
+ assert.throws(()=>run('add_to_cart',{dish_id:'D9999',operation:'swap',replace_dish_id:'D0001'}))
+ assert.equal(run('view_cart').total,343)
+ const v=run('preview_order');v.expires_at=0
+ assert.throws(()=>run('place_order',{confirmation_id:v.confirmation_id}),/EXPIRED/)
+})

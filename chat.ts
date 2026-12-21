@@ -57,6 +57,7 @@ export async function reply({s,message,token,port,turn_id,clear}){
  const r=await call('place_order',{confirmation_id,second_confirmation_id,request_id:turn_id})
  return finish(r.code?'₹'+r.total+' exceeds ₹2,000. Confirm this order a second time?':'Order placed for ₹'+r.total+'. You can follow its progress here.')
  }
+ if(s.pending||s.preview)await clear()
  const cart=await call('view_cart'),items=cart.items
  let parsed:any=local(message)
  if(process.env.GEMINI_API_KEY&&!/^(add D\d{4}|set \d+ D\d{4}|remove D\d{4}|preview|cancel order|track)$/i.test(message)){
@@ -74,19 +75,20 @@ export async function reply({s,message,token,port,turn_id,clear}){
  const r=await call(action+'_order',{order_id:s.orders[0].order_id, ...action==='cancel'?{request_id:turn_id}:{}})
  return finish('Latest order · '+r.status.replaceAll('_',' ')+' · ₹'+r.total)
  }
- const constraints:any={...s.constraints,...JSON.parse(JSON.stringify(filters))}
- constraints.allergens=[...new Set([...(s.constraints.allergens||[]),...(filters.allergens||[])])]
+ const suggested=s.suggestion?.version===s.version&&s.suggestion.ids.includes(query?.toUpperCase())?s.suggestion.constraints:{}
+ const constraints:any={...s.constraints,...suggested,...JSON.parse(JSON.stringify(filters))}
+ constraints.allergens=[...new Set([...(s.constraints.allergens||[]),...(suggested.allergens||[]),...(filters.allergens||[])])]
  const selected=items.filter(i=>!query||i.id===query.toUpperCase()||i.name.toLowerCase().includes(query.toLowerCase()))
  if(['remove','set'].includes(action)){
  if(selected.length!==1)return finish('Which dish should I change?')
  return edited(await call('add_to_cart',{operation:action,dish_id:selected[0].id,quantity,request_id:turn_id,constraints}))
  }
- if(!query&&!filters.diet&&!filters.min_spice&&!filters.max_total)return finish('What dish or cuisine are you in the mood for?')
+ if(action==='add'&&!query&&!filters.diet&&!filters.min_spice)return finish('Which dish should I add?');if(!query&&!filters.diet&&!filters.min_spice&&!filters.max_total)return finish('What dish or cuisine are you in the mood for?')
  if(action==='swap'&&items.length!==1)return finish('Which single item should I replace?')
  const result=await call('search_restaurants',{query,limit:6,constraints,max_price:constraints.max_total?Math.floor(constraints.max_total/quantity):undefined})
  const options=result.restaurants.flatMap(r=>r.matches.slice(0,2).map(d=>({...d,restaurant:r.name}))).slice(0,4)
  if(!options.length)return finish('No eligible match in '+s.profile.city+'. Would you like to try another dish?')
- if(action==='search')return finish('These fit your request. Which would you like?',options)
+ if(action==='search')return {...finish('These fit your request. Which would you like?',options),constraints}
  return edited(await call('add_to_cart',{dish_id:options[0].id,quantity,operation:action==='swap'?'swap':'add',replace_dish_id:action==='swap'?items[0].id:undefined,constraints,request_id:turn_id}))
  }catch(e:any){return finish('I couldn’t complete that step. '+(/^[A-Z_]+$/.test(e.message)?e.message.replaceAll('_',' ').toLowerCase():'Please check your cart and try again.'))}
  finally{await client.close()}
