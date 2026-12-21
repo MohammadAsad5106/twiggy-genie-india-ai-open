@@ -79,6 +79,14 @@ export async function dialogueChecks(base, live = false) {
     (await request("cart", null, token)).items[0].id,
     rec.options[0].id,
   );
+  const dosa = await turn("i wanna try dosa");
+  assert.ok(
+    dosa.options.length > 0 && dosa.options.every((d) => /dosa/i.test(d.name)),
+  );
+  assert.deepEqual(
+    (await request("cart", null, token)).items.map((d) => d.id),
+    [rec.options[0].id],
+  );
   assert.deepEqual(await request("orders", null, token), []);
 }
 if (process.env.DIALOGUE_TARGET)

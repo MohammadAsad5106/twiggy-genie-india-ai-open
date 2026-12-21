@@ -262,6 +262,25 @@ export function execute(s: any, name: string, a: any): any {
     };
   }
   if (name === "search_restaurants") {
+    // Resolve the query against the whole catalog before filtering. A missing
+    // or blocked dish must not turn into a similarly named restaurant's menu.
+    const q = (a.query ?? "").trim().toLowerCase();
+    const includes = (name: string) => name.toLowerCase().includes(q);
+    const byRestaurant = restaurants.some(
+      (r) => r.id.toLowerCase() === q || r.name.toLowerCase() === q,
+    );
+    const byCuisine =
+      !byRestaurant &&
+      !!q &&
+      restaurants.some(
+        (r) =>
+          r.cuisine.toLowerCase() === q || r.cuisine.toLowerCase() === q + "s",
+      );
+    const byDish =
+      !byRestaurant &&
+      !byCuisine &&
+      !!q &&
+      dishes.some((d) => includes(d.name) || d.id.toLowerCase() === q);
     const results: any[] = [];
     for (const r of restaurants) {
       if (
@@ -272,15 +291,27 @@ export function execute(s: any, name: string, a: any): any {
         !r.cuisine.toLowerCase().includes((a.cuisine || "").toLowerCase())
       )
         continue;
+      if (
+        byRestaurant &&
+        r.id.toLowerCase() !== q &&
+        r.name.toLowerCase() !== q
+      )
+        continue;
+      if (byCuisine && !includes(r.cuisine)) continue;
+      if (
+        !byDish &&
+        !byRestaurant &&
+        !byCuisine &&
+        !includes(r.name) &&
+        !includes(r.cuisine)
+      )
+        continue;
       const matches = dishes
         .filter(
           (d) =>
             d.restaurant_id === r.id &&
             (!a.veg_only || d.veg_type === "veg") &&
-            [r.name, r.cuisine, d.name, d.id, r.id]
-              .join(" ")
-              .toLowerCase()
-              .includes((a.query || "").toLowerCase()),
+            (!byDish || includes(d.name) || d.id.toLowerCase() === q),
         )
         .map(decorate)
         .filter(

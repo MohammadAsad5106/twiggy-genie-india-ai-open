@@ -133,6 +133,7 @@ export function planSearch(
   const fast =
     p.preference === "faster" || /\b(fastest|faster|quickest|jaldi)\b/.test(t);
   const discovery =
+    /\b(?:wanna try|want to try|like to try|try karna)\b/i.test(t) ||
     delegate ||
     p.preference === "browse" ||
     browse.test(t) ||

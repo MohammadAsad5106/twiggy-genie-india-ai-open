@@ -355,3 +355,20 @@ test("empty search, follow-ups, changing budgets and ordinal selection keep excl
   assert.equal(selected.traces.at(-1).dish_id, cheaper.options[1].id);
   assert.equal(selected.traces.at(-1).name, "add_to_cart");
 });
+test("dish queries cannot inherit unrelated menus, even when filtered out", () => {
+  const s = {
+    profile: destination({ city: "Bengaluru", diet: "veg", allergens: [] }),
+    constraints: {},
+  };
+  const search = (query, filters = {}) =>
+    execute(s, "search_restaurants", { query, ...filters }).restaurants;
+  const matches = search("Dosa").flatMap((r) => r.matches);
+  assert.ok(matches.length > 1);
+  assert.ok(matches.every((d) => /dosa/i.test(d.name)));
+  assert.equal(search("dosa", { max_price: 1 }).length, 0);
+  assert.equal(search("Dosa Junction 7")[0].id, "R007");
+  assert.ok(search("dessert").some((r) => r.id === "R007"));
+  assert.ok(
+    search("dosa junction").every((r) => r.name.includes("Dosa Junction")),
+  );
+});
