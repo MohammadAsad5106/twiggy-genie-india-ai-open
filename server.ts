@@ -1,3 +1,4 @@
+import { remember } from "./dialogue.ts";
 import express from "express";
 import cookies from "cookie-parser";
 import { rateLimit } from "express-rate-limit";
@@ -390,7 +391,18 @@ app.get("/api/orders", async (req, res) =>
 );
 app.get("/api/history", async (req, res) =>
   res.json(
-    await state(res.locals.id, (s) => Object.values(s.turns).slice(-30), false),
+    await state(
+      res.locals.id,
+      (s) =>
+        Object.entries(s.turns)
+          .filter(
+            ([key]) =>
+              key.slice(0, -37) === (req.query.conversation_id || "main"),
+          )
+          .slice(-30)
+          .map(([, turn]) => turn),
+      false,
+    ),
   ),
 );
 app.get("/api/events", async (req, res) => {
@@ -470,17 +482,17 @@ app.post(
             s.prompt = { conversation_id, challenge: result.challenge };
           else delete s.prompt;
           delete result.challenge;
-          s.turns[key] = result;
-          if (result.options.length)
-            s.suggestion = {
-              ids: result.options.map((d) => d.id),
-              constraints: result.constraints,
-              quantity: result.quantity || 1,
+          if (result.replace)
+            result.memory = {
+              options: result.options.map(({ id, name }) => ({ id, name })),
+              quantity: result.quantity,
               replace: result.replace,
+              constraints: result.constraints,
               version: s.version,
+              language: "en",
             };
-          else if (result.traces.some((t) => t.name === "add_to_cart"))
-            delete s.suggestion;
+          remember(s, conversation_id, message, result);
+          s.turns[key] = result;
         });
       }
       res.set({

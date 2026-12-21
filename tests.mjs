@@ -311,3 +311,47 @@ test("milder substitution requires selection and replaces the original line", as
     [choice.id],
   );
 });
+test("English and Hinglish discovery, budget revisions, isolated context and add consent", async () => {
+  const { dialogueChecks } = await import("./conversation.mjs");
+  await dialogueChecks(url);
+});
+test("empty search, follow-ups, changing budgets and ordinal selection keep exclusions", async () => {
+  const token = await mint({ city: "Bengaluru", diet: "veg", allergens: [] });
+  const send = async (message) =>
+    JSON.parse(
+      (
+        await (
+          await post(
+            "/api/chat",
+            {
+              message,
+              conversation_id: "ordinal",
+              turn_id: crypto.randomUUID(),
+            },
+            token,
+          )
+        ).text()
+      ).split("event: done\ndata: ")[1],
+    );
+  const none = await send("show desserts under 30 without peanuts");
+  assert.equal(none.options.length, 0);
+  const ask = await send("raise the budget");
+  assert.match(ask.text, /price limit/);
+  const list = await send("200");
+  assert.ok(list.options.length >= 2);
+  assert.ok(
+    list.options.every(
+      (d) => !d.allergens.includes("peanut") && d.price <= 200,
+    ),
+  );
+  const cheaper = await send("something cheaper");
+  assert.ok(cheaper.options.length >= 2);
+  assert.ok(
+    cheaper.options.every(
+      (d) => !d.allergens.includes("peanut") && d.price <= 200,
+    ),
+  );
+  const selected = await send("the second one");
+  assert.equal(selected.traces.at(-1).dish_id, cheaper.options[1].id);
+  assert.equal(selected.traces.at(-1).name, "add_to_cart");
+});
