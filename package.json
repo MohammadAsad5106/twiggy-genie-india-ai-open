@@ -5,7 +5,10 @@
   "scripts": {
     "build": "vite build && tsc --noEmit",
     "start": "node --env-file-if-exists=.env --experimental-strip-types server.ts",
-    "test": "node --test tests.mjs"
+    "test": "node --test tests.mjs",
+    "seed": "node --env-file-if-exists=.env seed.ts",
+    "browser": "node --env-file-if-exists=.env browser.mjs",
+    "evaluate": "node --env-file-if-exists=.env evaluate.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",

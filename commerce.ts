@@ -1,16 +1,23 @@
 import { z } from "zod";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { loadCatalog } from "./catalog.ts";
+const loaded =
+  process.env.DATABASE_URL && process.env.CATALOG_SOURCE !== "files"
+    ? await loadCatalog()
+    : null;
 const read = (file: string) =>
-  JSON.parse(
-    readFileSync(
-      (process.env.DATASET_DIR || "data/twiggy_genie_v1") +
-        "/" +
-        file +
-        ".json",
-      "utf8",
-    ),
-  );
+  loaded
+    ? loaded[file]
+    : JSON.parse(
+        readFileSync(
+          (process.env.DATASET_DIR || "data/twiggy_genie_v1") +
+            "/" +
+            file +
+            ".json",
+          "utf8",
+        ),
+      );
 const positive = z.number().int().positive();
 const diet = z.enum(["veg", "jain", "eggetarian", "nonveg"]);
 const names = z
@@ -33,7 +40,7 @@ const names = z
       ),
   )
   .max(30);
-const restaurants = z
+export const restaurants = z
   .array(
     z.object({
       id: z.string().regex(/^R\d{3}$/),
@@ -49,7 +56,7 @@ const restaurants = z
   )
   .length(120)
   .parse(read("restaurants"));
-const dishes = z
+export const dishes = z
   .array(
     z.object({
       id: z.string().regex(/^D\d{4}$/),

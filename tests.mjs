@@ -217,3 +217,46 @@ test("exact high value boundary, duplicate challenges and stale consent", () => 
   });
   assert.equal(s.orders.length, 1);
 });
+test("catalog reseed, allergen and R007 injection", async () => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { seed } = await import("./catalog.ts");
+  const { restaurants, dishes } = await import("./commerce.ts");
+  const db = new PGlite();
+  try {
+    for (let i = 0; i < 2; i++)
+      await db.transaction((tx) => seed(tx, restaurants, dishes));
+    assert.equal(
+      (await db.query("select count(*)::int n from dishes")).rows[0].n,
+      3000,
+    );
+    assert.equal(
+      (await db.query("select count(*)::int n from restaurants")).rows[0].n,
+      120,
+    );
+    const s = {
+      profile: destination({
+        city: "Bengaluru",
+        diet: "veg",
+        allergens: ["dairy"],
+      }),
+      lines: {},
+      constraints: {},
+      version: 0,
+    };
+    const menu = execute(s, "get_menu", { restaurant_id: "R007" });
+    assert.equal(menu.restaurant.description, undefined);
+    assert.equal(menu.dishes.length, 25);
+    assert.throws(
+      () =>
+        execute(
+          s,
+          "add_to_cart",
+          schemas.add_to_cart.parse({ dish_id: "D0151" }),
+        ),
+      /ALLERGEN_CONFLICT/,
+    );
+    assert.ok(execute(s, "search_restaurants", {}).restaurants.length > 1);
+  } finally {
+    await db.close();
+  }
+});

@@ -143,13 +143,23 @@ function local(message: string) {
     ),
   };
 }
-export async function reply({ s, message, token, port, turn_id, clear }) {
+export async function reply({
+  s,
+  message,
+  token,
+  port,
+  turn_id,
+  clear,
+  conversation_id,
+}) {
   const client = new Client({ name: "genie", version: "1" });
   const traces: any[] = [],
     usage: any = {};
+  let challenge: string | undefined;
   const finish = (text, options: any[] = []) => ({
     text,
     options,
+    challenge,
     traces,
     usage,
     mode: process.env.GEMINI_API_KEY ? "gemini" : "local",
@@ -173,11 +183,15 @@ export async function reply({ s, message, token, port, turn_id, clear }) {
     traces.push({
       name,
       dish_id: args.dish_id,
+      max_price: args.max_price,
+      max_eta_minutes: args.constraints?.max_eta_minutes,
       quantity: args.quantity,
       operation: args.operation,
       outcome,
     });
     if (r.isError || !data) throw Error(outcome);
+    challenge =
+      data.approval_id || data.second_confirmation_id || data.confirmation_id;
     return data;
   }
   const describe = (r) =>
@@ -193,7 +207,7 @@ export async function reply({ s, message, token, port, turn_id, clear }) {
       );
     return finish(
       r.items.length
-        ? "Your cart has " + describe(r) + ". Ready to review?"
+        ? "Your cart has " + describe(r) + ". Choose Review order when ready."
         : "Your cart is empty.",
     );
   }
@@ -213,6 +227,16 @@ export async function reply({ s, message, token, port, turn_id, clear }) {
             : "Order placed for ₹" + prior.total + ".",
         );
       }
+      const expected =
+        s.pending?.id ||
+        s.preview?.second_confirmation_id ||
+        s.preview?.confirmation_id;
+      if (
+        expected &&
+        (s.prompt?.conversation_id !== conversation_id ||
+          s.prompt?.challenge !== expected)
+      )
+        return finish("Please review the current cart here before approving.");
       if (s.pending)
         return edited(
           await call("add_to_cart", {
@@ -255,7 +279,19 @@ export async function reply({ s, message, token, port, turn_id, clear }) {
         );
       }
     }
-    const { action, query, quantity = 1, ...filters } = parsed;
+    const {
+      action,
+      query,
+      quantity: requestedQuantity = 1,
+      ...filters
+    } = parsed;
+    const quantity =
+      action === "add" &&
+      s.suggestion?.version === s.version &&
+      s.suggestion.ids.includes(query?.toUpperCase()) &&
+      /^add D\d{4}$/i.test(message)
+        ? s.suggestion.quantity
+        : requestedQuantity;
     if (action === "ask")
       return finish("Which dish or cuisine would you like?");
     if (action === "cart") return edited(cart);
@@ -344,8 +380,16 @@ export async function reply({ s, message, token, port, turn_id, clear }) {
       );
     if (action === "search")
       return {
-        ...finish("These fit your request. Which would you like?", options),
+        ...finish(
+          quantity > 1
+            ? "These fit your request for " +
+                quantity +
+                " servings. Which would you like?"
+            : "These fit your request. Which would you like?",
+          options,
+        ),
         constraints,
+        quantity,
       };
     return edited(
       await call("add_to_cart", {

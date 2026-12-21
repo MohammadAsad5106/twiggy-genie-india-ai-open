@@ -391,15 +391,28 @@ app.post(
               delete s.preview;
               delete s.pending;
             });
-          result = await reply({ s, message, token, port, turn_id, clear });
+          result = await reply({
+            s,
+            message,
+            token,
+            port,
+            turn_id,
+            clear,
+            conversation_id,
+          });
         }
         result.message = message;
         await state(id, (s) => {
+          if (result.challenge)
+            s.prompt = { conversation_id, challenge: result.challenge };
+          else delete s.prompt;
+          delete result.challenge;
           s.turns[key] = result;
           if (result.options.length)
             s.suggestion = {
               ids: result.options.map((d) => d.id),
               constraints: result.constraints,
+              quantity: result.quantity || 1,
               version: s.version,
             };
           else if (result.traces.some((t) => t.name === "add_to_cart"))
@@ -435,18 +448,16 @@ app.use((err, req, res, next) => {
         ? 409
         : err.status || 500;
   if (status === 500) console.error(err.name, err.code);
-  res
-    .status(status)
-    .json({
-      code:
-        status === 409
-          ? "EMAIL_TAKEN"
-          : err.status === 400 && /^[A-Z_]+$/.test(err.message)
-            ? err.message
-            : status === 400
-              ? "INVALID_INPUT"
-              : "SERVICE_UNAVAILABLE",
-    });
+  res.status(status).json({
+    code:
+      status === 409
+        ? "EMAIL_TAKEN"
+        : err.status === 400 && /^[A-Z_]+$/.test(err.message)
+          ? err.message
+          : status === 400
+            ? "INVALID_INPUT"
+            : "SERVICE_UNAVAILABLE",
+  });
 });
 app.listen(port, env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1", () =>
   console.log("Ready " + base),

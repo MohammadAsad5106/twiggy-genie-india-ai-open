@@ -21,7 +21,7 @@ try {
     await page.getByRole("button", { name: /Send/ }).click();
   };
   await send("Add D0001");
-  await page.getByText("Ready to review?", { exact: false }).waitFor();
+  await page.getByText("Choose Review order", { exact: false }).waitFor();
   await page.getByText("Review order →").click();
   await page.getByRole("button", { name: "Yes" }).click();
   await page.getByText("Order placed for", { exact: false }).waitFor();
@@ -29,7 +29,7 @@ try {
   await page.getByText("Cancel order", { exact: true }).click();
   await page
     .locator("aside")
-    .getByText(/CANCELLED/)
+    .getByText("CANCELLED · ₹343", { exact: true })
     .waitFor();
   await page.setViewportSize({ width: 375, height: 812 });
   assert.ok(
