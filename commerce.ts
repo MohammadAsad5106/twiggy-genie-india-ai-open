@@ -6,7 +6,7 @@ const positive=z.number().int().positive()
 const diet=z.enum(['veg','jain','eggetarian','nonveg'])
 const names=z.array(z.string().trim().toLowerCase().min(1)).max(30)
 const restaurants=z.array(z.object({id:z.string().regex(/^R\d{3}$/),name:z.string(),city:z.string(),cuisine:z.string(),lat:z.number(),lng:z.number(),rating:z.number(),is_open:z.boolean(),open_hours:z.string()})).length(120).parse(read('restaurants'))
-const dishes=z.array(z.object({id:z.string().regex(/^D\d{4}$/),restaurant_id:z.string(),name:z.string(),price:positive,rating:z.number(),prep_minutes:positive,spice_level:positive,veg_type:z.enum(['veg','egg','nonveg']),jain_friendly:z.boolean(),allergens:names})).length(3000).parse(read('dishes'))
+const dishes=z.array(z.object({id:z.string().regex(/^D\d{4}$/),restaurant_id:z.string(),name:z.string(),price:positive,rating:z.number(),prep_minutes:positive,spice_level:z.number().int().min(0).max(5),veg_type:z.enum(['veg','egg','nonveg']),jain_friendly:z.boolean(),allergens:names})).length(3000).parse(read('dishes'))
 const R=Object.fromEntries(restaurants.map(r=>[r.id,r])), D=Object.fromEntries(dishes.map(d=>[d.id,d]))
 if(Object.keys(R).length!==120||Object.keys(D).length!==3000||dishes.some(d=>!R[d.restaurant_id]))throw Error('Invalid catalog')
 export const cities=[...new Set(restaurants.map(r=>r.city))]
@@ -151,3 +151,4 @@ export function execute(s:any,name:string,a:any):any{
  }
  return done(orderState(order))
 }
+
