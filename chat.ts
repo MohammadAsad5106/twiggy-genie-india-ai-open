@@ -25,9 +25,13 @@ const intent = z.object({
   min_spice: z.number().optional(),
 });
 async function parseLive(message, items, usage) {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const ai = new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    apiVersion: "v1beta",
+  });
   const context = JSON.stringify({ message, items: items.map((x) => x.name) });
   const { promise, resolve, reject } = Promise.withResolvers<any>();
+  promise.catch(() => {});
   const session = await ai.live.connect({
     model: process.env.LIVE_MODEL || "gemini-4-live",
     config: {
@@ -52,7 +56,7 @@ async function parseLive(message, items, usage) {
         if (call?.name === "parse_meal") resolve(call.args);
       },
       onerror: reject,
-      onclose: () => reject(Error("closed")),
+      onclose: (e) => reject(Error(e.reason)),
     },
   });
   const timer = setTimeout(() => reject(Error("timeout")), 15000);
@@ -68,6 +72,7 @@ async function parseLive(message, items, usage) {
         .map((x) => [x, x.replace("preview", "review cart before checkout")]),
     );
     const decision = await ai.decisions.create({
+      api_version: "v1beta",
       model: process.env.DECISION_MODEL || "gemini-decision-2",
       input: JSON.stringify({ context, parsed }),
       questions: {

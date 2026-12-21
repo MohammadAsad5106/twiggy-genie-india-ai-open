@@ -25,7 +25,10 @@ import {
 import { reply } from "./chat.ts";
 const env = process.env,
   port = Number(env.PORT || 3000),
-  base = env.PUBLIC_BASE_URL || "http://localhost:" + port;
+  base =
+    env.PUBLIC_BASE_URL ||
+    env.RENDER_EXTERNAL_URL ||
+    "http://localhost:" + port;
 if (
   env.NODE_ENV === "production" &&
   (!env.DATABASE_URL ||
@@ -97,6 +100,7 @@ const password = (message, nonce = randomBytes(16).toString("hex")) =>
     ),
   );
 const app = express();
+if (env.RENDER === "true") app.set("trust proxy", 1);
 app.disable("x-powered-by");
 app.use(express.json({ limit: "24kb" }), cookies(), (req, res, next) => {
   if (req.headers.origin && req.headers.origin !== base)
