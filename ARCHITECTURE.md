@@ -20,7 +20,7 @@ React  ─── /api/chat ── Node turn handler ─── Live parse ──�
 
 The browser receives an HttpOnly session cookie. Evaluator tokens identify separate passwordless accounts. The HTTP layer looks up the token digest and passes only the resulting account ID to storage. The MCP endpoint accepts bearer credentials even for discovery and uses the SDK's stateless Streamable HTTP transport. A single Node instance hosts both adapters. Chat calls an SDK client over loopback. The model cannot supply a user identifier, a price, or a checkout credential.
 
-Live receives a typed request and cart item names. Its function arguments pass through Zod. Decision scores the allowed action labels. Disagreement permits only clarification or a read-only search. Confirmation words, direct UI commands and approval checks run in code. Tool output supplies all totals. The UI receives tool, delta and done events from a saved response. This allows replay by turn ID but adds first-word latency. The SSE channel sends templated answers in chunks. Model-generated final prose and full multilingual responses remain unfinished.
+Gemini Live receives the latest request, scoped history, cart and dietary context. Decision 2 independently checks the action in parallel. Changes require agreement and validation in code. Confirmation words, direct UI commands and approval checks run in code. Tool output supplies all totals. The UI receives tool, delta and done events from a saved response. This allows replay by turn ID but adds first-word latency. The SSE channel sends the completed answer in chunks. Model-generated suggestions and comparisons use catalog data. Checkout, consent and mutation receipts use fixed wording.
 
 ## Storage and consistency
 
@@ -41,9 +41,11 @@ Live receives a typed request and cart item names. Its function arguments pass t
 
 ## Conversation memory and recommendations
 
-The chat handler loads five recent customer messages and a structured search for each account and conversation. Live parses the new turn with that context. Decision 2 scores the action. When they disagree, the server can still run a read-only catalog search using the parsed constraints. It cannot treat that disagreement as permission to write.
 
-The dialogue planner tracks filters, quantity, language, previous option IDs and a single proposed pick. Empty results retain their criteria. An unspecified budget increase can expand a narrower search up to the saved default. Otherwise Genie asks for the new ceiling. Recommendations are ranked by rating, ETA and price, with optional priority for cheaper or faster results. Responses use catalog facts and English or Hinglish phrasing. A yes to a single recommendation only adds the item. A separate review and approval are required to place an order.
+The server keeps six turns per user and conversation, including user and assistant text, tool summaries, shown dishes, prices and delivery estimates. Cart version changes retire actionable offers while retaining discussion history. Free-text redaction is best effort.
 
-Cart and profile version changes retire old offers. The browser restores the main conversation on refresh. Run tests.mjs for offline regression checks and set DIALOGUE_TARGET to the deployed origin before running node --test conversation.mjs to verify both Gemini APIs and the MCP traces with a fresh evaluator profile.
+Gemini 4 Live proposes one structured next_step at a time. The server opens a fresh Live session per step with accumulated observations to avoid audio-only continuations. It allows at most six steps. Four read tools run through the authenticated MCP client. compare_shown computes extrema and ties from the displayed set without querying unrelated restaurants. The answer action provides text and dish IDs, which are checked against known results. If a later Live step fails, the server can still present retrieved cards. Local mode uses a separate rule-based fallback.
 
+Decision 2 classifies the current request in parallel. Model-proposed edits require a matching classification before code executes a single write. Checkout credentials are never tools for the model. Only explicit approval handlers can place an order. The extra Live steps trade latency and token usage for answers informed by real results.
+
+Set AGENT_TARGET to the server origin and run node agent-check.mjs for comparison, dietary and bilingual checks. Set DIALOGUE_TARGET and run node --test conversation.mjs for the multi-turn suite.

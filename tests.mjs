@@ -372,3 +372,27 @@ test("dish queries cannot inherit unrelated menus, even when filtered out", () =
     search("dosa junction").every((r) => r.name.includes("Dosa Junction")),
   );
 });
+test("comparison ties and history survive cart edits without leaking credentials", async () => {
+  const { compareShown } = await import("./agent.ts");
+  const { contextFor, remember } = await import("./dialogue.ts");
+  const options = [
+    { name: "a", price: 180, eta_minutes: 21 },
+    { name: "b", price: 180, eta_minutes: 12 },
+    { name: "c", price: 100, eta_minutes: 20 },
+  ];
+  assert.equal(compareShown(options, "highest_price").length, 2);
+  assert.equal(compareShown(options, "fastest")[0].name, "b");
+  const s = { version: 0 };
+  for (let i = 0; i < 8; i++)
+    remember(s, "mine", "hello " + i, {
+      text: "ok",
+      agentTools: [{ name: "preview_order", confirmation_id: "private-key" }],
+      options,
+    });
+  s.version++;
+  const ctx = contextFor(s, "mine");
+  assert.equal(ctx.history.length, 6);
+  assert.equal(ctx.history[0].user, "hello 2");
+  assert.ok(!JSON.stringify(ctx).includes("private-key"));
+  assert.equal(contextFor(s, "other").history.length, 0);
+});

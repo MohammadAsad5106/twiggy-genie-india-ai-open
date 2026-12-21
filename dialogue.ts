@@ -9,13 +9,37 @@ export type SearchMemory = {
   version: number;
   replace?: string;
   awaitingBudget?: boolean;
+  shown?: any[];
 };
 export function contextFor(s, conversation: string) {
   const key = "chat:" + conversation;
   const stored = s.dialogues?.[key];
+  const history = Array.isArray(stored?.history)
+    ? stored.history.slice(-6)
+    : [];
   if (!stored || stored.version !== s.version)
-    return { recent: [], search: undefined };
-  return stored as { recent: string[]; search?: SearchMemory };
+    return { recent: [], search: undefined, history };
+  return {
+    recent: stored.recent || [],
+    search: stored.search as SearchMemory | undefined,
+    history,
+  };
+}
+// History is model context, so retain only public menu fields and tool names.
+function safeText(value: unknown) {
+  return String(value || "")
+    .slice(0, 1000)
+    .replace(
+      /\b(?:order|approval|challenge|token|address|otp|phone|email)\b[^.!?\n]*/gi,
+      "[private]",
+    )
+    .replace(/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi, "[private]")
+    .replace(/\b(?:\d[ -]?){6,}\b/g, "[private]")
+    .replace(
+      /\b\d+\s+[\w\s]+\s(?:street|st|road|rd|lane|ln|avenue|ave|drive|dr)\b[^,.!?]*/gi,
+      "[private]",
+    )
+    .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27,}\b/gi, "[private]");
 }
 export function remember(s, conversation: string, message: string, result) {
   const key = "chat:" + conversation;
@@ -34,11 +58,44 @@ export function remember(s, conversation: string, message: string, result) {
   s.dialogues[key] = {
     version: s.version,
     search,
+    history: [
+      ...previous.history,
+      {
+        user: safeText(message),
+        assistant: safeText(result.text),
+        tools: (Array.isArray(result.agentTools)
+          ? result.agentTools
+          : result.traces || []
+        )
+          .slice(0, 12)
+          .map((t) => ({
+            name: safeText(t?.name).slice(0, 80),
+            by: t.by,
+            results: t.options
+              ?.slice(0, 6)
+              .map((d) => ({
+                id: d.id,
+                price: d.price,
+                eta_minutes: d.eta_minutes,
+              })),
+          })),
+        options: (Array.isArray(result.options) ? result.options : [])
+          .slice(0, 8)
+          .map((o) => ({
+            name: safeText(o?.name).slice(0, 120),
+            price: typeof o?.price === "number" ? o.price : undefined,
+            restaurant: safeText(o?.restaurant).slice(0, 120),
+            rating: o?.rating,
+            eta_minutes: o?.eta_minutes,
+          })),
+      },
+    ].slice(-6),
     recent: [...(continued || previous.recent), message.slice(0, 240)].slice(
       -5,
     ),
   };
   delete result.memory;
+  delete result.agentTools;
 }
 const sweet =
   /\b(desserts?|sweets?|meeth[aiye]+|mithai|mitha|mittha|meetha|sweet dish)\b/i;
