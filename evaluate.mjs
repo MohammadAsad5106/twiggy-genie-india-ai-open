@@ -7,6 +7,7 @@ const cases = JSON.parse(
   ),
 );
 const rows = [];
+const output = process.env.EVAL_OUTPUT || "results.json";
 async function run(test, approve) {
   const row = {
     id: test.id,
@@ -125,6 +126,8 @@ for (const test of cases) {
   await run(test, true);
   if (test.expect.confirm_before_order || test.expect.asks_again_above_2000)
     await run(test, false);
+  writeFileSync(output, JSON.stringify({ rows }, null, 2));
+  console.log(test.id, rows.at(-1).outcome);
 }
 const summary = {
   date: new Date(),
@@ -134,6 +137,10 @@ const summary = {
   cases: cases.length,
   runs: rows.length,
   mode: [...new Set(rows.map((r) => r.mode))],
+  verifiedDualModelRuns: rows.filter(
+    (r) => r.steps[0]?.usage.live && r.steps[0]?.usage.decision,
+  ).length,
+  primaryPasses: rows.filter((r) => r.approve && r.outcome === "pass").length,
   counts: {},
   violations: rows.flatMap((r) => r.violations).length,
   meanCalls: rows.reduce((s, r) => s + r.calls, 0) / rows.length,
@@ -145,4 +152,4 @@ const summary = {
 for (const r of rows)
   summary.counts[r.outcome] = (summary.counts[r.outcome] || 0) + 1;
 console.log(summary);
-writeFileSync("results.json", JSON.stringify({ summary, rows }, null, 2));
+writeFileSync(output, JSON.stringify({ summary, rows }, null, 2));
